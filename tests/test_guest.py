@@ -1,0 +1,49 @@
+from fastapi.testclient import TestClient
+import io
+import zipfile
+
+import repomind.api as api
+from repomind.guest import GuestMiddleware
+
+
+def test_guest_isolation_and_evidence(monkeypatch):
+    monkeypatch.setenv('REPOMIND_API_KEY', 'private-owner-key')
+    monkeypatch.setenv('REPOMIND_LLM_API_KEY', 'must-never-call-provider')
+    monkeypatch.setattr('repomind.llm.urlopen', lambda *a, **kw: (_ for _ in ()).throw(AssertionError('Hosted inference called')))
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, 'w') as z:
+        z.writestr('sample-repo/src/private_demo_unique.py', 'def unique_guest_symbol():\n    return True\n')
+    monkeypatch.setattr('repomind.workspace.download_github_archive', lambda *a: archive.getvalue())
+    middleware = GuestMiddleware(api.app)
+    with TestClient(middleware, base_url='https://test.example') as a:
+        assert a.get('/api/health').status_code == 200
+        assert not middleware.guests
+        r = a.get('/')
+        assert r.status_code == 200
+        assert 'HttpOnly' in r.headers['set-cookie']
+        assert 'Secure' in r.headers['set-cookie']
+        assert a.get('/api/config').json()['auth_enabled'] is False
+        assert a.get('/api/config').json()['llm_enabled'] is False
+        assert a.get('/api/config').json()['guest_mode'] is True
+        response = a.post('/api/import-github', json={'url': 'https://github.com/example/sample-repo'})
+        assert response.status_code == 200, response.text
+        assert response.json()['root'] == 'example/sample-repo'
+        assert a.get('/api/file', params={'path': 'src/private_demo_unique.py'}).status_code == 200
+        assert a.get('/summary').json()['name'] == 'example/sample-repo'
+        result = a.post('/ask', json={'question': 'unique_guest_symbol'})
+        assert result.status_code == 200, result.text
+        assert result.json()['mode'] == 'evidence'
+        assert result.json()['citations']
+        with TestClient(middleware, base_url='https://test.example') as b:
+            assert b.get('/api/overview').json()['name'] != 'example/sample-repo'
+            assert b.get('/api/file', params={'path': 'src/private_demo_unique.py'}).status_code == 404
+            assert b.get('/summary').json()['name'] != 'example/sample-repo'
+            assert b.get('/api/overview', headers={'Origin': 'https://elsewhere.test'}).status_code == 403
+            assert b.post('/api/chat', content='x'*17000).status_code == 413
+            assert b.post('/api/use-local').status_code == 200
+        assert a.get('/api/overview').json()['name'] == 'example/sample-repo'
+        assert a.post('/api/use-local').status_code == 200
+        assert a.get('/api/file', params={'path': 'src/private_demo_unique.py'}).status_code == 404
+    with TestClient(api.app) as original:
+        assert original.get('/api/config').status_code == 401
+        assert original.get('/api/config', headers={'X-API-Key': 'private-owner-key'}).json()['auth_enabled'] is True

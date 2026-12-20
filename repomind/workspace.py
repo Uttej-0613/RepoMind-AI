@@ -32,7 +32,10 @@ def parse_github_url(url: str) -> tuple[str, str]:
     if not match:
         raise ImportErrorSafe('Enter a public repository URL like https://github.com/owner/repo')
     owner, name = match.groups()
-    return owner, name.removesuffix('.git')
+    name = name.removesuffix('.git')
+    if name in ('', '.', '..'):
+        raise ImportErrorSafe('Enter a valid public repository name')
+    return owner, name
 
 
 def download_github_archive(owner: str, repo: str) -> bytes:
@@ -50,7 +53,7 @@ def download_github_archive(owner: str, repo: str) -> bytes:
     return data
 
 
-def extract_source_archive(data: bytes, target: Path) -> int:
+def extract_source_archive(data: bytes, target: Path, *, max_files: int = MAX_FILES, max_total_bytes: int = MAX_TOTAL_BYTES) -> int:
     """Extract only bounded source files, rejecting traversal and archive symlinks."""
     target.mkdir(parents=True, exist_ok=True)
     imported = 0
@@ -76,7 +79,7 @@ def extract_source_archive(data: bytes, target: Path) -> int:
                     continue
                 if member.file_size > MAX_FILE_BYTES:
                     continue
-                if imported >= MAX_FILES or total_bytes + member.file_size > MAX_TOTAL_BYTES:
+                if imported >= max_files or total_bytes + member.file_size > max_total_bytes:
                     break
                 destination = target / relative
                 if not destination.resolve().is_relative_to(target.resolve()):
@@ -103,7 +106,8 @@ def extract_source_archive(data: bytes, target: Path) -> int:
 
 
 class Workspace:
-    def __init__(self, data_dir: Path | None = None):
+    def __init__(self, data_dir: Path | None = None, *, guest: bool = False):
+        self.guest = guest
         self.data_dir = (data_dir or Path(os.getenv('REPOMIND_DATA_DIR', '.repomind-data'))).expanduser().resolve()
         self._lock = threading.RLock()
         self._index: Index | None = None
@@ -123,7 +127,7 @@ class Workspace:
                     return root, f'{owner}/{repo}'
             except (ValueError, OSError, KeyError, json.JSONDecodeError):
                 pass
-        root = Path(os.getenv('REPOMIND_ROOT', '.')).expanduser().resolve()
+        root = Path(__file__).parent.resolve() if self.guest else Path(os.getenv('REPOMIND_ROOT', '.')).expanduser().resolve()
         if not root.is_dir():
             raise RuntimeError('REPOMIND_ROOT is not a directory')
         return root, root.name
@@ -139,7 +143,10 @@ class Workspace:
     def info(self) -> dict:
         with self._lock:
             index = self.index()
-            return {**index.summary(), 'name': self._label, 'files': index.files[:MAX_FILES]}
+            summary = index.summary()
+            if self.guest:
+                summary['root'] = self._label
+            return {**summary, 'name': self._label, 'files': index.files[:MAX_FILES]}
 
     def reindex(self) -> dict:
         with self._lock:
@@ -154,7 +161,10 @@ class Workspace:
         repos_dir.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='import-', dir=self.data_dir) as temp:
             staging = Path(temp) / 'source'
-            extract_source_archive(data, staging)
+            if self.guest:
+                extract_source_archive(data, staging, max_files=250, max_total_bytes=2_000_000)
+            else:
+                extract_source_archive(data, staging)
             new_index = Index(staging)
             destination = repos_dir / f'{owner}--{repo}'
             with self._lock:
@@ -166,12 +176,19 @@ class Workspace:
                 os.replace(meta_temp, self.data_dir / 'active.json')
                 self._root = destination.resolve()
                 self._label = f'{owner}/{repo}'
-                self._index = Index(self._root)
+                new_index.root = self._root
+                self._index = new_index
+                if self.guest:
+                    for old in repos_dir.iterdir():
+                        if old != destination:
+                            shutil.rmtree(old)
                 return self.info()
 
     def use_local(self) -> dict:
         with self._lock:
             (self.data_dir / 'active.json').unlink(missing_ok=True)
+            if self.guest:
+                shutil.rmtree(self.data_dir / 'repositories', ignore_errors=True)
             self._root = None
             self._label = None
             self._index = None

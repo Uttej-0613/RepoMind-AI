@@ -161,3 +161,7 @@ See [Engineering architecture and threat model](docs/ARCHITECTURE.md) for detail
 ## License
 
 MIT — see [LICENSE](LICENSE). Built by Bhasuru Uttej.
+
+### Free public guest demo
+
+Set `REPOMIND_PUBLIC_GUEST=1` on a dedicated public service (single process). This opt-in mode requires no API key, uses isolated browser-session workspaces, and never calls a hosted LLM. It supports public GitHub repositories only, up to 250 source files / 2 MB of extracted source (12 MB compressed archive). Imports replace the previous guest repository and expire after 30 minutes of inactivity or a restart. Guest concurrency and request limits protect smaller free instances. Leave this flag disabled on private or local installations.

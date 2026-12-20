@@ -14,8 +14,18 @@ from pydantic import BaseModel, Field
 from . import __version__
 from .llm import LLMUnavailable, answer
 from .workspace import ImportErrorSafe, workspace
+from .guest import GuestMiddleware, guest_workspace
 
 app = FastAPI(title='RepoMind AI', version=__version__, description='Evidence-first repository intelligence and optional grounded LLM answers')
+
+
+if os.getenv('REPOMIND_PUBLIC_GUEST') == '1':
+    app.add_middleware(GuestMiddleware)
+
+
+def active_workspace():
+    guest = guest_workspace.get()
+    return guest if guest is not None else workspace
 
 
 class Question(BaseModel):
@@ -28,6 +38,10 @@ class GitHubImport(BaseModel):
 
 
 def authorize(x_api_key: str | None = Header(default=None)) -> None:
+    if guest_workspace.get() is not None:
+        return
+    if os.getenv('REPOMIND_PUBLIC_GUEST') == '1':
+        raise HTTPException(status_code=503, detail='Guest workspace unavailable')
     required = os.getenv('REPOMIND_API_KEY', '')
     if required and (not x_api_key or not hmac.compare_digest(required, x_api_key)):
         raise HTTPException(status_code=401, detail='Invalid API key')
@@ -35,7 +49,7 @@ def authorize(x_api_key: str | None = Header(default=None)) -> None:
 
 def safe_index():
     try:
-        return workspace.index()
+        return active_workspace().index()
     except (RuntimeError, ValueError, OSError) as exc:
         raise HTTPException(status_code=503, detail='Workspace unavailable. Check REPOMIND_ROOT.') from exc
 
@@ -48,14 +62,15 @@ def health():
 
 @app.get('/api/config', dependencies=[Depends(authorize)])
 def config():
-    return {'llm_enabled': bool(os.getenv('REPOMIND_LLM_API_KEY', '').strip()), 'auth_enabled': bool(os.getenv('REPOMIND_API_KEY')), 'supported_extensions': ['.py', '.js', '.jsx', '.ts', '.tsx']}
+    guest = guest_workspace.get() is not None
+    return {'guest_mode': guest, 'llm_enabled': not guest and bool(os.getenv('REPOMIND_LLM_API_KEY', '').strip()), 'auth_enabled': not guest and bool(os.getenv('REPOMIND_API_KEY')), 'supported_extensions': ['.py', '.js', '.jsx', '.ts', '.tsx']}
 
 
 @app.get('/api/overview', dependencies=[Depends(authorize)])
 @app.get('/summary', dependencies=[Depends(authorize)], include_in_schema=False)
 def overview():
     try:
-        return workspace.info()
+        return active_workspace().info()
     except (RuntimeError, ValueError, OSError) as exc:
         raise HTTPException(status_code=503, detail='Workspace unavailable. Check REPOMIND_ROOT.') from exc
 
@@ -90,7 +105,7 @@ def graph(limit: int = Query(default=200, ge=1, le=500)):
 def chat(request: Question):
     hits = safe_index().search(request.question, request.limit)
     try:
-        return answer(request.question, hits)
+        return answer(request.question, hits, allow_hosted=guest_workspace.get() is None)
     except LLMUnavailable as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
@@ -99,7 +114,7 @@ def chat(request: Question):
 @app.post('/reindex', dependencies=[Depends(authorize)], include_in_schema=False)
 def reindex():
     try:
-        return workspace.reindex()
+        return active_workspace().reindex()
     except (RuntimeError, ValueError, OSError) as exc:
         raise HTTPException(status_code=503, detail='Index rebuild failed') from exc
 
@@ -107,14 +122,14 @@ def reindex():
 @app.post('/api/import-github', dependencies=[Depends(authorize)])
 def import_github(request: GitHubImport):
     try:
-        return workspace.import_github(request.url)
+        return active_workspace().import_github(request.url)
     except ImportErrorSafe as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @app.post('/api/use-local', dependencies=[Depends(authorize)])
 def use_local():
-    return workspace.use_local()
+    return active_workspace().use_local()
 
 
 ROOT = Path(__file__).parent

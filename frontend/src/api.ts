@@ -42,6 +42,7 @@ export interface Graph {
   note: string
 }
 export interface Config {
+  guest_mode?: boolean
   llm_enabled: boolean
   auth_enabled: boolean
   supported_extensions: string[]

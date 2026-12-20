@@ -10,8 +10,8 @@ class LLMUnavailable(RuntimeError):
     pass
 
 
-def answer(question: str, matches: list[dict]) -> dict:
-    key = os.getenv('REPOMIND_LLM_API_KEY', '').strip()
+def answer(question: str, matches: list[dict], *, allow_hosted: bool = True) -> dict:
+    key = os.getenv('REPOMIND_LLM_API_KEY', '').strip() if allow_hosted else ''
     if not key:
         return {'mode': 'evidence', 'answer': 'LLM not configured. Review the retrieved code evidence below; no generated answer was produced.', 'citations': [item['citation'] for item in matches], 'results': matches}
     if not matches:

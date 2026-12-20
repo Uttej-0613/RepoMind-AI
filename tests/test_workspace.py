@@ -51,3 +51,14 @@ def test_zip_symlink_skipped(tmp_path):
 def test_unsupported_files_rejected(tmp_path):
     with pytest.raises(ImportErrorSafe, match='No supported'):
         extract_source_archive(archive_of({'root/package.json': '{}'}), tmp_path / 'source')
+
+
+@pytest.mark.parametrize("name", ["root/a\\b.py", "root/CON.py", "root/dir /a.py", "root/C:/a.py", "/root/a.py"])
+def test_nonportable_zip_paths_rejected(tmp_path, name):
+    with pytest.raises(ImportErrorSafe, match="Unsafe archive path"):
+        extract_source_archive(archive_of({name:"def invalid(): pass"}), tmp_path / "source")
+
+def test_case_ambiguous_zip_files_rejected(tmp_path):
+    data = archive_of({"root/src/App.py":"def one(): pass", "root/src/app.py":"def two(): pass"})
+    with pytest.raises(ImportErrorSafe, match="case-ambiguous"):
+        extract_source_archive(data, tmp_path / "source")

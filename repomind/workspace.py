@@ -7,7 +7,7 @@ from __future__ import annotations
 import io
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import shutil
 import tempfile
@@ -55,6 +55,7 @@ def extract_source_archive(data: bytes, target: Path) -> int:
     target.mkdir(parents=True, exist_ok=True)
     imported = 0
     total_bytes = 0
+    extracted_paths: set[str] = set()
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             members = archive.infolist()
@@ -63,8 +64,13 @@ def extract_source_archive(data: bytes, target: Path) -> int:
             for member in members:
                 if member.is_dir():
                     continue
-                parts = Path(member.filename).parts
-                if len(parts) < 2 or any(p in ('', '.', '..') for p in parts):
+                name = member.filename
+                parts = name.split('/')
+                if (len(parts) < 2 or '\\' in name or any(
+                    p in ('', '.', '..') or p.endswith((' ', '.')) or
+                    PureWindowsPath(p).is_reserved() or
+                    any(c in '<>:"|?*' or ord(c) < 32 for c in p)
+                    for p in parts)):
                     raise ImportErrorSafe('Unsafe archive path')
                 relative = Path(*parts[1:])
                 if relative.is_absolute() or any(p.startswith('.') or p in SKIP_DIRS for p in relative.parts):
@@ -78,6 +84,10 @@ def extract_source_archive(data: bytes, target: Path) -> int:
                     continue
                 if imported >= MAX_FILES or total_bytes + member.file_size > MAX_TOTAL_BYTES:
                     break
+                key = relative.as_posix().casefold()
+                if key in extracted_paths:
+                    raise ImportErrorSafe('Duplicate or case-ambiguous archive path')
+                extracted_paths.add(key)
                 destination = target / relative
                 if not destination.resolve().is_relative_to(target.resolve()):
                     raise ImportErrorSafe('Unsafe archive path')
@@ -90,7 +100,7 @@ def extract_source_archive(data: bytes, target: Path) -> int:
                             break
                         output.write(block)
                         remaining -= len(block)
-                    if remaining <= 0:
+                    if remaining != 1:
                         destination.unlink(missing_ok=True)
                         raise ImportErrorSafe('Invalid archive entry size')
                 imported += 1
@@ -179,3 +189,4 @@ class Workspace:
 
 
 workspace = Workspace()
+

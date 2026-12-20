@@ -63,3 +63,8 @@ def test_import_github(client, monkeypatch):
     assert client.get('/api/file', params={'path': 'src/api.py'}).status_code == 200
     assert client.post('/api/use-local').json()['name'] == 'source'
     assert client.post('/api/import-github', json={'url': 'http://localhost/admin'}).status_code == 422
+
+
+def test_non_ascii_api_key_does_not_crash(monkeypatch):
+    monkeypatch.setenv("REPOMIND_API_KEY", "ascii-key")
+    assert TestClient(api.app).get("/api/config", headers={"X-API-Key": b"\xe9"}).status_code == 401

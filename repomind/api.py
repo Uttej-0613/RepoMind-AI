@@ -29,7 +29,7 @@ class GitHubImport(BaseModel):
 
 def authorize(x_api_key: str | None = Header(default=None)) -> None:
     required = os.getenv('REPOMIND_API_KEY', '')
-    if required and (not x_api_key or not hmac.compare_digest(required, x_api_key)):
+    if required and (not x_api_key or not hmac.compare_digest(required.encode("utf-8"), x_api_key.encode("utf-8"))):
         raise HTTPException(status_code=401, detail='Invalid API key')
 
 
@@ -134,3 +134,4 @@ def spa(path: str):
     if path.startswith(('api/', 'docs', 'redoc', 'openapi.json', 'assets/')):
         raise HTTPException(status_code=404)
     return home()
+

@@ -6,8 +6,8 @@ import hmac
 import os
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -16,6 +16,22 @@ from .llm import LLMUnavailable, answer
 from .workspace import ImportErrorSafe, workspace
 
 app = FastAPI(title='RepoMind AI', version=__version__, description='Evidence-first repository intelligence and optional grounded LLM answers')
+
+
+def public_demo() -> bool:
+    return os.getenv("REPOMIND_PUBLIC_DEMO") == "1"
+
+
+@app.middleware("http")
+async def demo_read_only(request: Request, call_next):
+    # A shared runtime must never let anonymous visitors replace its index.
+    if public_demo() and request.method not in {"GET", "HEAD", "OPTIONS"}:
+        if request.method != "POST" or request.url.path not in {"/api/chat", "/ask"}:
+            return JSONResponse(status_code=403, content={"detail": "Public demo uses a fixed read-only source index. Run locally to import or reindex repositories."})
+        length = request.headers.get("content-length")
+        if length is None or not length.isdecimal() or int(length) > 8192:
+            return JSONResponse(status_code=413, content={"detail": "Public demo request exceeds the allowed size."})
+    return await call_next(request)
 
 
 class Question(BaseModel):
@@ -48,7 +64,7 @@ def health():
 
 @app.get('/api/config', dependencies=[Depends(authorize)])
 def config():
-    return {'llm_enabled': bool(os.getenv('REPOMIND_LLM_API_KEY', '').strip()), 'auth_enabled': bool(os.getenv('REPOMIND_API_KEY')), 'supported_extensions': ['.py', '.js', '.jsx', '.ts', '.tsx']}
+    return {'demo_mode': public_demo(), 'llm_enabled': not public_demo() and bool(os.getenv('REPOMIND_LLM_API_KEY', '').strip()), 'auth_enabled': bool(os.getenv('REPOMIND_API_KEY')), 'supported_extensions': ['.py', '.js', '.jsx', '.ts', '.tsx']}
 
 
 @app.get('/api/overview', dependencies=[Depends(authorize)])

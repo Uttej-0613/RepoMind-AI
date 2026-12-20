@@ -113,6 +113,11 @@ class Workspace:
     def _resolve_root(self) -> tuple[Path, str]:
         if self._root is not None and self._label:
             return self._root, self._label
+        if os.getenv("REPOMIND_PUBLIC_DEMO") == "1":
+            root = Path(os.environ["REPOMIND_ROOT"]).resolve()
+            if not root.is_dir():
+                raise RuntimeError("Demo source directory is missing")
+            return root, root.name
         meta = self.data_dir / 'active.json'
         if meta.is_file():
             try:

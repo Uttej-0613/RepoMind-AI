@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -39,18 +40,26 @@ def parse_github_url(url: str) -> tuple[str, str]:
 
 
 def download_github_archive(owner: str, repo: str) -> bytes:
-    req = Request(f'https://api.github.com/repos/{owner}/{repo}/zipball', headers={'Accept': 'application/vnd.github+json', 'User-Agent': 'RepoMind-AI/2.0'})
-    try:
-        with urlopen(req, timeout=30) as response:
-            content_length = response.headers.get('Content-Length')
-            if content_length and int(content_length) > MAX_ARCHIVE_BYTES:
+    # The direct public archive endpoint does not consume the shared GitHub API
+    # quota used by anonymous hosted instances. Fall back to the documented API.
+    urls = (
+        f'https://codeload.github.com/{owner}/{repo}/zip/HEAD',
+        f'https://api.github.com/repos/{owner}/{repo}/zipball',
+    )
+    for url in urls:
+        req = Request(url, headers={'User-Agent': 'RepoMind-AI/2.0'})
+        try:
+            with urlopen(req, timeout=20) as response:
+                content_length = response.headers.get('Content-Length')
+                if content_length and int(content_length) > MAX_ARCHIVE_BYTES:
+                    raise ImportErrorSafe('Repository archive exceeds 12 MB compressed limit')
+                data = response.read(MAX_ARCHIVE_BYTES + 1)
+            if len(data) > MAX_ARCHIVE_BYTES:
                 raise ImportErrorSafe('Repository archive exceeds 12 MB compressed limit')
-            data = response.read(MAX_ARCHIVE_BYTES + 1)
-    except (HTTPError, URLError, TimeoutError, OSError) as exc:
-        raise ImportErrorSafe('GitHub download failed. Check the public URL and your network connection.') from exc
-    if len(data) > MAX_ARCHIVE_BYTES:
-        raise ImportErrorSafe('Repository archive exceeds 12 MB compressed limit')
-    return data
+            return data
+        except (HTTPError, URLError, TimeoutError, OSError) as exc:
+            logging.getLogger(__name__).warning('Public GitHub archive download failed (%s, status=%s)', type(exc).__name__, getattr(exc, 'code', None))
+    raise ImportErrorSafe('GitHub download failed. Check the public URL or try again later.')
 
 
 def extract_source_archive(data: bytes, target: Path, *, max_files: int = MAX_FILES, max_total_bytes: int = MAX_TOTAL_BYTES) -> int:

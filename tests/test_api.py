@@ -36,6 +36,10 @@ def test_chat_is_evidence_without_key(client):
     assert response.json()['mode'] == 'evidence'
     assert response.json()['citations']
     assert client.get('/api/config').json()['llm_enabled'] is False
+    limits = client.get('/api/config').json()['import_limits']
+    assert limits['archive_bytes'] == 50_000_000
+    assert limits['indexed_bytes'] == 64_000_000
+    assert limits['files'] == 5_000
 
 
 def test_validation_auth_and_traversal(client, monkeypatch):

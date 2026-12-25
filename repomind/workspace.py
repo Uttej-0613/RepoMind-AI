@@ -5,6 +5,7 @@ are executed. Downloads and extraction are streamed through temporary disk files
 """
 from __future__ import annotations
 
+import io
 import json
 import logging
 import os
@@ -95,7 +96,8 @@ def extract_source_archive(data: bytes | Path, target: Path, *, max_files: int =
     imported = 0
     total_bytes = 0
     try:
-        with zipfile.ZipFile(data) as archive:
+        archive_source = io.BytesIO(data) if isinstance(data, bytes) else data
+        with zipfile.ZipFile(archive_source) as archive:
             members = archive.infolist()
             if len(members) > MAX_ARCHIVE_ENTRIES:
                 raise ImportErrorSafe(f'Archive has too many entries (maximum {MAX_ARCHIVE_ENTRIES})')
@@ -105,8 +107,9 @@ def extract_source_archive(data: bytes | Path, target: Path, *, max_files: int =
                     continue
                 if '\\' in member.filename:
                     raise ImportErrorSafe('Unsafe archive path')
-                parts = PurePosixPath(member.filename).parts
-                if len(parts) < 2 or any(p in ('', '.', '..') for p in parts):
+                archive_path = PurePosixPath(member.filename)
+                parts = archive_path.parts
+                if archive_path.is_absolute() or len(parts) < 2 or any(p in ('', '.', '..') for p in parts):
                     raise ImportErrorSafe('Unsafe archive path')
                 relative = Path(*parts[1:])
                 if relative.is_absolute() or any(p.startswith('.') or p in SKIP_DIRS for p in relative.parts):

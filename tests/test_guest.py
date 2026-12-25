@@ -53,7 +53,7 @@ def test_guest_isolation_and_evidence(monkeypatch):
         assert original.get('/api/config', headers={'X-API-Key': 'private-owner-key'}).json()['auth_enabled'] is True
 
 
-def test_public_archive_endpoint_and_fallback(monkeypatch):
+def test_public_archive_endpoint_and_fallback(tmp_path, monkeypatch):
     from urllib.error import HTTPError
     from repomind.workspace import download_github_archive
     seen = []
@@ -68,7 +68,9 @@ def test_public_archive_endpoint_and_fallback(monkeypatch):
         return Response(b'archive')
 
     monkeypatch.setattr('repomind.workspace.urlopen', fake_open)
-    assert download_github_archive('example', 'project') == b'archive'
+    destination = tmp_path / 'archive.zip'
+    assert download_github_archive('example', 'project', destination) == destination
+    assert destination.read_bytes() == b'archive'
     assert seen == [
         'https://codeload.github.com/example/project/zip/HEAD',
         'https://api.github.com/repos/example/project/zipball',

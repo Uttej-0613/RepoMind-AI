@@ -55,7 +55,7 @@ def test_import_github(client, monkeypatch):
     data = io.BytesIO()
     with zipfile.ZipFile(data, 'w') as archive:
         archive.writestr('sample-repo-hash/src/api.py', 'def get_status():\n    return True\n')
-    monkeypatch.setattr('repomind.workspace.download_github_archive', lambda owner, repo: data.getvalue())
+    monkeypatch.setattr('repomind.workspace.download_github_archive', lambda owner, repo, destination, **kwargs: (destination.write_bytes(data.getvalue()) and destination))
     response = client.post('/api/import-github', json={'url': 'https://github.com/example/sample-repo'})
     assert response.status_code == 200, response.text
     assert response.json()['name'] == 'example/sample-repo'

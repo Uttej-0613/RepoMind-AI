@@ -92,12 +92,12 @@ def test_archive_download_streams_more_than_old_12mb_limit(tmp_path, monkeypatch
 
 def test_archive_download_rejects_content_length_over_limit(tmp_path, monkeypatch):
     class Response(io.BytesIO):
-        headers = {'Content-Length': '101'}
+        headers = {'Content-Length': '10000001'}
 
     monkeypatch.setattr('repomind.workspace.urlopen', lambda req, timeout: Response(b'x'))
     destination = tmp_path / 'repo.zip'
     with pytest.raises(ImportErrorSafe, match='10 MB compressed limit'):
-        download_github_archive('example', 'project', destination, max_bytes=10)
+        download_github_archive('example', 'project', destination, max_bytes=10_000_000)
     assert not destination.exists()
 
 

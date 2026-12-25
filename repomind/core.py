@@ -1,8 +1,4 @@
-"""Bounded source-code index with Python AST extraction and explainable BM25 search.
-
-This library deliberately reads code as *data*: it does not import modules or run
-commands from repositories. JS/TS extraction is best effort and not a full parser.
-"""
+"""Bounded source-code index with Python AST extraction and explainable BM25 search."""
 from __future__ import annotations
 
 import ast
@@ -14,18 +10,27 @@ from pathlib import Path
 import re
 from typing import Iterable
 
+
+def _positive_env(name: str, default: int) -> int:
+    try:
+        value = int(os.getenv(name, str(default)))
+        return value if value > 0 else default
+    except (TypeError, ValueError):
+        return default
+
+
 SKIP_DIRS = {'.git', '.venv', 'venv', 'node_modules', '__pycache__', 'dist', 'build', '.next', '.pytest_cache', 'coverage', '.mypy_cache', '.tox', '.idea', '.vscode', 'vendor', '.turbo'}
 EXTENSIONS = {'.py', '.js', '.jsx', '.ts', '.tsx'}
-MAX_FILE_BYTES = 256_000
-MAX_TOTAL_BYTES = 16_000_000
-MAX_FILES = 1500
+MAX_FILE_BYTES = _positive_env('REPOMIND_MAX_FILE_BYTES', 512_000)
+MAX_TOTAL_BYTES = _positive_env('REPOMIND_MAX_TOTAL_BYTES', 64_000_000)
+MAX_FILES = _positive_env('REPOMIND_MAX_FILES', 5_000)
 TOKEN = re.compile(r'[A-Za-z_][A-Za-z_0-9]*')
-JS_PATTERN = re.compile(r'^\s*(?:(?:export|default|async|declare|public|private|static)\s+)*(?:(?:function|class|interface|type|enum)\s+([A-Za-z_$][\w$]*)|(?:const|let)\s+([A-Za-z_$][\w$]*)\s*(?::[^=\n]+)?=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>)', re.MULTILINE)
+JS_PATTERN = re.compile(r'^\\s*(?:(?:export|default|async|declare|public|private|static)\\s+)*(?:(?:function|class|interface|type|enum)\\s+([A-Za-z_$][\\w$]*)|(?:const|let)\\s+([A-Za-z_$][\\w$]*)\\s*(?::[^=\\n]+)?=\\s*(?:async\\s*)?(?:\\([^)]*\\)|[A-Za-z_$][\\w$]*)\\s*=>)', re.MULTILINE)
 STOP = {'the', 'is', 'a', 'an', 'to', 'where', 'how', 'do', 'does', 'in', 'for', 'of', 'and', 'from', 'with', 'my', 'code', 'find', 'show', 'me', 'which', 'what', 'are', 'this', 'that', 'i', 'can', 'it'}
 
 
 def tokens(value: str) -> list[str]:
-    value = re.sub(r'([a-z0-9])([A-Z])', r'\1 \2', value).replace('_', ' ')
+    value = re.sub(r'([a-z0-9])([A-Z])', r'\\1 \\2', value).replace('_', ' ')
     return [word.lower() for word in TOKEN.findall(value) if len(word) > 1 and word.lower() not in STOP]
 
 
@@ -56,7 +61,7 @@ def walk_python(tree: ast.AST, relative: str, lines: list[str]) -> Iterable[Symb
                 name = '.'.join((*parents, child.name))
                 kind = 'class' if isinstance(child, ast.ClassDef) else ('async function' if isinstance(child, ast.AsyncFunctionDef) else 'function')
                 end = child.end_lineno or child.lineno
-                snippet = '\n'.join(lines[child.lineno - 1:min(end, child.lineno + 17)])
+                snippet = '\\n'.join(lines[child.lineno - 1:min(end, child.lineno + 17)])
                 yield Symbol(relative, name, kind, child.lineno, end, lines[child.lineno - 1].strip()[:280], (ast.get_docstring(child) or '')[:550], snippet[:2000], 'python')
                 yield from visit(child, (*parents, child.name))
             else:
@@ -112,10 +117,10 @@ class Index:
                     language = 'typescript' if path.suffix.lower() in {'.ts', '.tsx'} else 'javascript'
                     for match in JS_PATTERN.finditer(content):
                         name = match.group(1) or match.group(2)
-                        line = content.count('\n', 0, match.start()) + 1
-                        self.symbols.append(Symbol(relative, name, 'declaration', line, line, lines[line - 1].strip()[:280], '', '\n'.join(lines[line - 1:line + 11])[:1800], language))
+                        line = content.count('\\n', 0, match.start()) + 1
+                        self.symbols.append(Symbol(relative, name, 'declaration', line, line, lines[line - 1].strip()[:280], '', '\\n'.join(lines[line - 1:line + 11])[:1800], language))
                 if len(self.symbols) == before and lines:
-                    self.symbols.append(Symbol(relative, path.stem, 'module', 1, min(18, len(lines)), lines[0][:180], '', '\n'.join(lines[:18])[:1800], language))
+                    self.symbols.append(Symbol(relative, path.stem, 'module', 1, min(18, len(lines)), lines[0][:180], '', '\\n'.join(lines[:18])[:1800], language))
                 self.files.append({'path': relative, 'language': language, 'lines': len(lines), 'bytes': size, 'symbols': len(self.symbols) - before})
                 self.files_scanned += 1
                 self.bytes_scanned += size
@@ -156,7 +161,6 @@ class Index:
         return [{**sym.public(), 'score': round(score, 4), 'citation': sym.citation} for score, sym in results[:limit]]
 
     def file_content(self, relative: str) -> dict:
-        """Only return previously indexed, non-symlink source files."""
         if relative not in {item['path'] for item in self.files}:
             raise FileNotFoundError('File is not indexed')
         path = self.root / relative

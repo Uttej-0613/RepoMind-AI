@@ -46,6 +46,7 @@ export interface Config {
   llm_enabled: boolean
   auth_enabled: boolean
   supported_extensions: string[]
+  import_limits?: { archive_bytes: number; indexed_bytes: number; files: number; file_bytes: number }
 }
 
 export async function request<T>(path: string, apiKey = '', init: RequestInit = {}): Promise<T> {

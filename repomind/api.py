@@ -13,8 +13,9 @@ from pydantic import BaseModel, Field
 
 from . import __version__
 from .llm import LLMUnavailable, answer
-from .workspace import ImportErrorSafe, workspace
+from .workspace import ImportErrorSafe, MAX_ARCHIVE_BYTES, MAX_GUEST_ARCHIVE_BYTES, workspace
 from .guest import GuestMiddleware, guest_workspace
+from .core import MAX_FILES, MAX_FILE_BYTES, MAX_TOTAL_BYTES
 
 app = FastAPI(title='RepoMind AI', version=__version__, description='Evidence-first repository intelligence and optional grounded LLM answers')
 
@@ -63,7 +64,7 @@ def health():
 @app.get('/api/config', dependencies=[Depends(authorize)])
 def config():
     guest = guest_workspace.get() is not None
-    return {'guest_mode': guest, 'llm_enabled': not guest and bool(os.getenv('REPOMIND_LLM_API_KEY', '').strip()), 'auth_enabled': not guest and bool(os.getenv('REPOMIND_API_KEY')), 'supported_extensions': ['.py', '.js', '.jsx', '.ts', '.tsx']}
+    return {'guest_mode': guest, 'llm_enabled': not guest and bool(os.getenv('REPOMIND_LLM_API_KEY', '').strip()), 'auth_enabled': not guest and bool(os.getenv('REPOMIND_API_KEY')), 'supported_extensions': ['.py', '.js', '.jsx', '.ts', '.tsx'], 'import_limits': {'archive_bytes': MAX_GUEST_ARCHIVE_BYTES if guest else MAX_ARCHIVE_BYTES, 'indexed_bytes': 16_000_000 if guest else MAX_TOTAL_BYTES, 'files': 1000 if guest else MAX_FILES, 'file_bytes': MAX_FILE_BYTES}}
 
 
 @app.get('/api/overview', dependencies=[Depends(authorize)])

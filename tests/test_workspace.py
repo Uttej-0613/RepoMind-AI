@@ -87,7 +87,7 @@ def test_archive_download_streams_more_than_old_12mb_limit(tmp_path, monkeypatch
     assert result == destination
     assert destination.stat().st_size == len(payload)
     assert MAX_ARCHIVE_BYTES == 50_000_000
-    assert MAX_GUEST_ARCHIVE_BYTES == 25_000_000
+    assert MAX_GUEST_ARCHIVE_BYTES == 50_000_000
 
 
 def test_archive_download_rejects_content_length_over_limit(tmp_path, monkeypatch):

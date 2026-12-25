@@ -36,6 +36,10 @@ def test_chat_is_evidence_without_key(client):
     assert response.json()['mode'] == 'evidence'
     assert response.json()['citations']
     assert client.get('/api/config').json()['llm_enabled'] is False
+    limits = client.get('/api/config').json()['import_limits']
+    assert limits['archive_bytes'] == 50_000_000
+    assert limits['indexed_bytes'] == 64_000_000
+    assert limits['files'] == 5_000
 
 
 def test_validation_auth_and_traversal(client, monkeypatch):
@@ -55,7 +59,7 @@ def test_import_github(client, monkeypatch):
     data = io.BytesIO()
     with zipfile.ZipFile(data, 'w') as archive:
         archive.writestr('sample-repo-hash/src/api.py', 'def get_status():\n    return True\n')
-    monkeypatch.setattr('repomind.workspace.download_github_archive', lambda owner, repo: data.getvalue())
+    monkeypatch.setattr('repomind.workspace.download_github_archive', lambda owner, repo, destination, **kwargs: (destination.write_bytes(data.getvalue()) and destination))
     response = client.post('/api/import-github', json={'url': 'https://github.com/example/sample-repo'})
     assert response.status_code == 200, response.text
     assert response.json()['name'] == 'example/sample-repo'

@@ -1,6 +1,7 @@
-"""Workspace management: local default or bounded, public GitHub ZIP import.
+"""Workspace management: bounded public GitHub ZIP import.
 
-No git hooks, build scripts, or repository source code are executed.
+Repository code is treated as data only. No hooks, build scripts, or source files
+are executed. Downloads and extraction are streamed through temporary disk files.
 """
 from __future__ import annotations
 
@@ -8,7 +9,7 @@ import io
 import json
 import logging
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import shutil
 import tempfile
@@ -19,8 +20,18 @@ import zipfile
 
 from .core import EXTENSIONS, MAX_FILES, MAX_FILE_BYTES, MAX_TOTAL_BYTES, SKIP_DIRS, Index
 
-MAX_ARCHIVE_BYTES = 12_000_000
-MAX_ARCHIVE_ENTRIES = 10_000
+def _positive_limit(name: str, default: int) -> int:
+    try:
+        value = int(os.getenv(name, str(default)))
+        return value if value > 0 else default
+    except (TypeError, ValueError):
+        return default
+
+
+MAX_ARCHIVE_BYTES = _positive_limit('REPOMIND_MAX_ARCHIVE_BYTES', 50_000_000)
+MAX_GUEST_ARCHIVE_BYTES = _positive_limit('REPOMIND_GUEST_MAX_ARCHIVE_BYTES', 50_000_000)
+MAX_ARCHIVE_ENTRIES = _positive_limit('REPOMIND_MAX_ARCHIVE_ENTRIES', 25_000)
+DOWNLOAD_CHUNK_BYTES = 64 * 1024
 GITHUB_URL = re.compile(r'^https://github\.com/([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9_.-]{1,100})(?:/)?$')
 
 
@@ -39,44 +50,66 @@ def parse_github_url(url: str) -> tuple[str, str]:
     return owner, name
 
 
-def download_github_archive(owner: str, repo: str) -> bytes:
-    # The direct public archive endpoint does not consume the shared GitHub API
-    # quota used by anonymous hosted instances. Fall back to the documented API.
+def download_github_archive(owner: str, repo: str, destination: Path, *, max_bytes: int = MAX_ARCHIVE_BYTES) -> Path:
+    """Stream a public GitHub ZIP to disk, enforcing its compressed-size limit."""
     urls = (
         f'https://codeload.github.com/{owner}/{repo}/zip/HEAD',
         f'https://api.github.com/repos/{owner}/{repo}/zipball',
     )
+    destination.parent.mkdir(parents=True, exist_ok=True)
     for url in urls:
-        req = Request(url, headers={'User-Agent': 'RepoMind-AI/2.0'})
+        req = Request(url, headers={'User-Agent': 'RepoMind-AI/2.1'})
         try:
-            with urlopen(req, timeout=20) as response:
+            with urlopen(req, timeout=60) as response:
                 content_length = response.headers.get('Content-Length')
-                if content_length and int(content_length) > MAX_ARCHIVE_BYTES:
-                    raise ImportErrorSafe('Repository archive exceeds 12 MB compressed limit')
-                data = response.read(MAX_ARCHIVE_BYTES + 1)
-            if len(data) > MAX_ARCHIVE_BYTES:
-                raise ImportErrorSafe('Repository archive exceeds 12 MB compressed limit')
-            return data
-        except (HTTPError, URLError, TimeoutError, OSError) as exc:
-            logging.getLogger(__name__).warning('Public GitHub archive download failed (%s, status=%s)', type(exc).__name__, getattr(exc, 'code', None))
+                if content_length and int(content_length) > max_bytes:
+                    raise ImportErrorSafe(f'Repository archive exceeds {max_bytes // 1_000_000} MB compressed limit')
+                written = 0
+                with destination.open('wb') as output:
+                    while True:
+                        block = response.read(DOWNLOAD_CHUNK_BYTES)
+                        if not block:
+                            break
+                        written += len(block)
+                        if written > max_bytes:
+                            raise ImportErrorSafe(f'Repository archive exceeds {max_bytes // 1_000_000} MB compressed limit')
+                        output.write(block)
+            if written == 0:
+                raise ImportErrorSafe('GitHub returned an empty repository archive')
+            return destination
+        except ImportErrorSafe:
+            destination.unlink(missing_ok=True)
+            raise
+        except (HTTPError, URLError, TimeoutError, OSError, ValueError) as exc:
+            destination.unlink(missing_ok=True)
+            logging.getLogger(__name__).warning(
+                'Public GitHub archive download failed (%s, status=%s)',
+                type(exc).__name__, getattr(exc, 'code', None)
+            )
     raise ImportErrorSafe('GitHub download failed. Check the public URL or try again later.')
 
 
-def extract_source_archive(data: bytes, target: Path, *, max_files: int = MAX_FILES, max_total_bytes: int = MAX_TOTAL_BYTES) -> int:
-    """Extract only bounded source files, rejecting traversal and archive symlinks."""
+def extract_source_archive(data: bytes | Path, target: Path, *, max_files: int = MAX_FILES,
+                           max_total_bytes: int = MAX_TOTAL_BYTES) -> int:
+    """Extract supported source files only, with traversal, symlink and expansion bounds."""
     target.mkdir(parents=True, exist_ok=True)
     imported = 0
     total_bytes = 0
     try:
-        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        archive_source = io.BytesIO(data) if isinstance(data, bytes) else data
+        with zipfile.ZipFile(archive_source) as archive:
             members = archive.infolist()
             if len(members) > MAX_ARCHIVE_ENTRIES:
-                raise ImportErrorSafe('Archive has too many entries')
+                raise ImportErrorSafe(f'Archive has too many entries (maximum {MAX_ARCHIVE_ENTRIES})')
+            root = target.resolve()
             for member in members:
                 if member.is_dir():
                     continue
-                parts = Path(member.filename).parts
-                if len(parts) < 2 or any(p in ('', '.', '..') for p in parts):
+                if '\\' in member.filename:
+                    raise ImportErrorSafe('Unsafe archive path')
+                archive_path = PurePosixPath(member.filename)
+                parts = archive_path.parts
+                if archive_path.is_absolute() or len(parts) < 2 or any(p in ('', '.', '..') for p in parts):
                     raise ImportErrorSafe('Unsafe archive path')
                 relative = Path(*parts[1:])
                 if relative.is_absolute() or any(p.startswith('.') or p in SKIP_DIRS for p in relative.parts):
@@ -86,28 +119,35 @@ def extract_source_archive(data: bytes, target: Path, *, max_files: int = MAX_FI
                 mode = (member.external_attr >> 16) & 0o170000
                 if mode == 0o120000:
                     continue
+                if member.file_size < 0:
+                    raise ImportErrorSafe('Invalid archive entry size')
                 if member.file_size > MAX_FILE_BYTES:
                     continue
                 if imported >= max_files or total_bytes + member.file_size > max_total_bytes:
                     break
                 destination = target / relative
-                if not destination.resolve().is_relative_to(target.resolve()):
+                if not destination.resolve().is_relative_to(root):
                     raise ImportErrorSafe('Unsafe archive path')
                 destination.parent.mkdir(parents=True, exist_ok=True)
+                copied = 0
                 with archive.open(member) as source, destination.open('wb') as output:
-                    remaining = member.file_size + 1
-                    while remaining:
-                        block = source.read(min(64 * 1024, remaining))
+                    while True:
+                        block = source.read(min(DOWNLOAD_CHUNK_BYTES, member.file_size - copied + 1))
                         if not block:
                             break
+                        copied += len(block)
+                        if copied > member.file_size or copied > MAX_FILE_BYTES:
+                            destination.unlink(missing_ok=True)
+                            raise ImportErrorSafe('Invalid archive entry size')
                         output.write(block)
-                        remaining -= len(block)
-                    if remaining <= 0:
-                        destination.unlink(missing_ok=True)
-                        raise ImportErrorSafe('Invalid archive entry size')
+                if copied != member.file_size:
+                    destination.unlink(missing_ok=True)
+                    raise ImportErrorSafe('Invalid archive entry size')
                 imported += 1
-                total_bytes += member.file_size
-    except (zipfile.BadZipFile, OSError, RuntimeError) as exc:
+                total_bytes += copied
+    except ImportErrorSafe:
+        raise
+    except (zipfile.BadZipFile, OSError, RuntimeError, EOFError) as exc:
         raise ImportErrorSafe('Invalid or unreadable GitHub repository archive') from exc
     if not imported:
         raise ImportErrorSafe('No supported Python, JavaScript, or TypeScript files found')
@@ -164,16 +204,21 @@ class Workspace:
 
     def import_github(self, url: str) -> dict:
         owner, repo = parse_github_url(url)
-        data = download_github_archive(owner, repo)
         self.data_dir.mkdir(parents=True, exist_ok=True)
         repos_dir = self.data_dir / 'repositories'
         repos_dir.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='import-', dir=self.data_dir) as temp:
-            staging = Path(temp) / 'source'
+            temp_dir = Path(temp)
+            archive_path = temp_dir / 'repository.zip'
+            download_github_archive(
+                owner, repo, archive_path,
+                max_bytes=MAX_GUEST_ARCHIVE_BYTES if self.guest else MAX_ARCHIVE_BYTES
+            )
+            staging = temp_dir / 'source'
             if self.guest:
-                extract_source_archive(data, staging, max_files=250, max_total_bytes=2_000_000)
+                extract_source_archive(archive_path, staging, max_files=2500, max_total_bytes=32_000_000)
             else:
-                extract_source_archive(data, staging)
+                extract_source_archive(archive_path, staging)
             new_index = Index(staging)
             destination = repos_dir / f'{owner}--{repo}'
             with self._lock:

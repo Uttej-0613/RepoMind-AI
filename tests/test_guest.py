@@ -13,7 +13,7 @@ def test_guest_isolation_and_evidence(monkeypatch):
     archive = io.BytesIO()
     with zipfile.ZipFile(archive, 'w') as z:
         z.writestr('sample-repo/src/private_demo_unique.py', 'def unique_guest_symbol():\n    return True\n')
-    monkeypatch.setattr('repomind.workspace.download_github_archive', lambda *a: archive.getvalue())
+    monkeypatch.setattr('repomind.workspace.download_github_archive', lambda owner, repo, destination, **kwargs: (destination.write_bytes(archive.getvalue()) and destination))
     middleware = GuestMiddleware(api.app)
     with TestClient(middleware, base_url='https://test.example') as a:
         assert a.get('/api/health').status_code == 200
@@ -25,6 +25,10 @@ def test_guest_isolation_and_evidence(monkeypatch):
         assert a.get('/api/config').json()['auth_enabled'] is False
         assert a.get('/api/config').json()['llm_enabled'] is False
         assert a.get('/api/config').json()['guest_mode'] is True
+        guest_limits = a.get('/api/config').json()['import_limits']
+        assert guest_limits['archive_bytes'] == 50_000_000
+        assert guest_limits['indexed_bytes'] == 32_000_000
+        assert guest_limits['files'] == 2_500
         response = a.post('/api/import-github', json={'url': 'https://github.com/example/sample-repo'})
         assert response.status_code == 200, response.text
         assert response.json()['root'] == 'example/sample-repo'
@@ -49,7 +53,7 @@ def test_guest_isolation_and_evidence(monkeypatch):
         assert original.get('/api/config', headers={'X-API-Key': 'private-owner-key'}).json()['auth_enabled'] is True
 
 
-def test_public_archive_endpoint_and_fallback(monkeypatch):
+def test_public_archive_endpoint_and_fallback(tmp_path, monkeypatch):
     from urllib.error import HTTPError
     from repomind.workspace import download_github_archive
     seen = []
@@ -64,7 +68,9 @@ def test_public_archive_endpoint_and_fallback(monkeypatch):
         return Response(b'archive')
 
     monkeypatch.setattr('repomind.workspace.urlopen', fake_open)
-    assert download_github_archive('example', 'project') == b'archive'
+    destination = tmp_path / 'archive.zip'
+    assert download_github_archive('example', 'project', destination) == destination
+    assert destination.read_bytes() == b'archive'
     assert seen == [
         'https://codeload.github.com/example/project/zip/HEAD',
         'https://api.github.com/repos/example/project/zipball',

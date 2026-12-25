@@ -14,7 +14,7 @@ RepoMind helps developers understand unfamiliar Python, JavaScript, and TypeScri
 | AI Assistant | Ask natural-language questions, see relevant code and file-line citations; optional grounded hosted LLM |
 | Code Explorer | Browse indexed source files, filter paths, and inspect source with line numbers |
 | Dependencies | Explore static Python import declarations, filter and jump to source |
-| Repository Import | Load bounded source files from a **public** GitHub repository archive without executing them |
+| Repository Import | Load bounded source files from a **public** GitHub repository archive without executing them; ZIP downloads stream to disk with a 50 MB compressed cap, with up to 64 MB / 5,000 indexed source files (public guest workspaces: 32 MB / 2,500 files) |
 | Settings | Switch to local repository, configure session-only API access key, view API/LLM status |
 
 **Supported source extensions:** `.py`, `.js`, `.jsx`, `.ts`, `.tsx`.

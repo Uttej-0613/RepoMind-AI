@@ -1,8 +1,4 @@
-"""Bounded source-code index with Python AST extraction and explainable BM25 search.
-
-This library deliberately reads code as *data*: it does not import modules or run
-commands from repositories. JS/TS extraction is best effort and not a full parser.
-"""
+"""Bounded source-code index with Python AST extraction and explainable BM25 search."""
 from __future__ import annotations
 
 import ast
@@ -14,11 +10,20 @@ from pathlib import Path
 import re
 from typing import Iterable
 
+
+def _positive_env(name: str, default: int) -> int:
+    try:
+        value = int(os.getenv(name, str(default)))
+        return value if value > 0 else default
+    except (TypeError, ValueError):
+        return default
+
+
 SKIP_DIRS = {'.git', '.venv', 'venv', 'node_modules', '__pycache__', 'dist', 'build', '.next', '.pytest_cache', 'coverage', '.mypy_cache', '.tox', '.idea', '.vscode', 'vendor', '.turbo'}
 EXTENSIONS = {'.py', '.js', '.jsx', '.ts', '.tsx'}
-MAX_FILE_BYTES = 256_000
-MAX_TOTAL_BYTES = 16_000_000
-MAX_FILES = 1500
+MAX_FILE_BYTES = _positive_env('REPOMIND_MAX_FILE_BYTES', 512_000)
+MAX_TOTAL_BYTES = _positive_env('REPOMIND_MAX_TOTAL_BYTES', 64_000_000)
+MAX_FILES = _positive_env('REPOMIND_MAX_FILES', 5_000)
 TOKEN = re.compile(r'[A-Za-z_][A-Za-z_0-9]*')
 JS_PATTERN = re.compile(r'^\s*(?:(?:export|default|async|declare|public|private|static)\s+)*(?:(?:function|class|interface|type|enum)\s+([A-Za-z_$][\w$]*)|(?:const|let)\s+([A-Za-z_$][\w$]*)\s*(?::[^=\n]+)?=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>)', re.MULTILINE)
 STOP = {'the', 'is', 'a', 'an', 'to', 'where', 'how', 'do', 'does', 'in', 'for', 'of', 'and', 'from', 'with', 'my', 'code', 'find', 'show', 'me', 'which', 'what', 'are', 'this', 'that', 'i', 'can', 'it'}
@@ -156,7 +161,6 @@ class Index:
         return [{**sym.public(), 'score': round(score, 4), 'citation': sym.citation} for score, sym in results[:limit]]
 
     def file_content(self, relative: str) -> dict:
-        """Only return previously indexed, non-symlink source files."""
         if relative not in {item['path'] for item in self.files}:
             raise FileNotFoundError('File is not indexed')
         path = self.root / relative

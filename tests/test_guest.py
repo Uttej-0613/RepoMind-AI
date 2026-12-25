@@ -25,6 +25,10 @@ def test_guest_isolation_and_evidence(monkeypatch):
         assert a.get('/api/config').json()['auth_enabled'] is False
         assert a.get('/api/config').json()['llm_enabled'] is False
         assert a.get('/api/config').json()['guest_mode'] is True
+        guest_limits = a.get('/api/config').json()['import_limits']
+        assert guest_limits['archive_bytes'] == 50_000_000
+        assert guest_limits['indexed_bytes'] == 32_000_000
+        assert guest_limits['files'] == 2_500
         response = a.post('/api/import-github', json={'url': 'https://github.com/example/sample-repo'})
         assert response.status_code == 200, response.text
         assert response.json()['root'] == 'example/sample-repo'

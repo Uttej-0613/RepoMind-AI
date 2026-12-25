@@ -19,9 +19,17 @@ import zipfile
 
 from .core import EXTENSIONS, MAX_FILES, MAX_FILE_BYTES, MAX_TOTAL_BYTES, SKIP_DIRS, Index
 
-MAX_ARCHIVE_BYTES = 50_000_000
-MAX_GUEST_ARCHIVE_BYTES = 25_000_000
-MAX_ARCHIVE_ENTRIES = 25_000
+def _positive_limit(name: str, default: int) -> int:
+    try:
+        value = int(os.getenv(name, str(default)))
+        return value if value > 0 else default
+    except (TypeError, ValueError):
+        return default
+
+
+MAX_ARCHIVE_BYTES = _positive_limit('REPOMIND_MAX_ARCHIVE_BYTES', 50_000_000)
+MAX_GUEST_ARCHIVE_BYTES = _positive_limit('REPOMIND_GUEST_MAX_ARCHIVE_BYTES', 50_000_000)
+MAX_ARCHIVE_ENTRIES = _positive_limit('REPOMIND_MAX_ARCHIVE_ENTRIES', 25_000)
 DOWNLOAD_CHUNK_BYTES = 64 * 1024
 GITHUB_URL = re.compile(r'^https://github\.com/([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9_.-]{1,100})(?:/)?$')
 
@@ -205,7 +213,7 @@ class Workspace:
             )
             staging = temp_dir / 'source'
             if self.guest:
-                extract_source_archive(archive_path, staging, max_files=1000, max_total_bytes=16_000_000)
+                extract_source_archive(archive_path, staging, max_files=2500, max_total_bytes=32_000_000)
             else:
                 extract_source_archive(archive_path, staging)
             new_index = Index(staging)

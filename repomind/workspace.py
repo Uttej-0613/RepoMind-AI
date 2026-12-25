@@ -95,7 +95,7 @@ def extract_source_archive(data: bytes | Path, target: Path, *, max_files: int =
             for member in members:
                 if member.is_dir():
                     continue
-                if '\\\\' in member.filename:
+                if '\\' in member.filename:
                     raise ImportErrorSafe('Unsafe archive path')
                 parts = PurePosixPath(member.filename).parts
                 if len(parts) < 2 or any(p in ('', '.', '..') for p in parts):
@@ -205,7 +205,7 @@ class Workspace:
             )
             staging = temp_dir / 'source'
             if self.guest:
-                extract_source_archive(staging_archive := archive_path, staging, max_files=1000, max_total_bytes=16_000_000)
+                extract_source_archive(archive_path, staging, max_files=1000, max_total_bytes=16_000_000)
             else:
                 extract_source_archive(archive_path, staging)
             new_index = Index(staging)

@@ -13,7 +13,7 @@ def test_guest_isolation_and_evidence(monkeypatch):
     archive = io.BytesIO()
     with zipfile.ZipFile(archive, 'w') as z:
         z.writestr('sample-repo/src/private_demo_unique.py', 'def unique_guest_symbol():\n    return True\n')
-    monkeypatch.setattr('repomind.workspace.download_github_archive', lambda *a: archive.getvalue())
+    monkeypatch.setattr('repomind.workspace.download_github_archive', lambda owner, repo, destination, **kwargs: (destination.write_bytes(archive.getvalue()) and destination))
     middleware = GuestMiddleware(api.app)
     with TestClient(middleware, base_url='https://test.example') as a:
         assert a.get('/api/health').status_code == 200
